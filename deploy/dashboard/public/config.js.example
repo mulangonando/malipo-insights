@@ -1,0 +1,10 @@
+// Runtime configuration for the Malipo KG dashboard.
+// Copy this file to `config.js` (only needed outside Docker — the container
+// generates config.js from the SPARQL_ENDPOINT env var at startup).
+//
+// Leave sparqlEndpoint empty to AUTO-DETECT: the app queries
+//   http://<the-host-serving-this-page>:8080/sparql
+// which is correct for local dev (localhost) and for a server opened by IP.
+// Set it explicitly only when Ontop runs on a different host/port:
+//   window.MALIPO = { sparqlEndpoint: 'http://ontop.internal:8080/sparql' };
+window.MALIPO = { sparqlEndpoint: '' };
