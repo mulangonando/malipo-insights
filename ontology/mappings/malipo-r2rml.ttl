@@ -77,7 +77,88 @@ map:CheckoutMap a rr:TriplesMap ;
         rr:objectMap [
             rr:joinCondition [ rr:child "Id" ; rr:parent "CheckoutId" ] ;
             rr:parentTriplesMap map:ClusterItemMap
+        ] ] ;
+    # Phase 2: context extracted from CheckoutData (via v_checkout_parties)
+    rr:predicateObjectMap [ rr:predicate :hasBiller ;
+        rr:objectMap [
+            rr:joinCondition [ rr:child "Id" ; rr:parent "CheckoutId" ] ;
+            rr:parentTriplesMap map:PartyMap
+        ] ] ;
+    rr:predicateObjectMap [ rr:predicate :concernsVehicle ;
+        rr:objectMap [
+            rr:joinCondition [ rr:child "Id" ; rr:parent "CheckoutId" ] ;
+            rr:parentTriplesMap map:VehicleMap
+        ] ] ;
+    rr:predicateObjectMap [ rr:predicate :hasTaxDetail ;
+        rr:objectMap [
+            rr:joinCondition [ rr:child "Id" ; rr:parent "CheckoutId" ] ;
+            rr:parentTriplesMap map:TaxDetailMap
         ] ] .
+
+############################################################
+## Phase 2 — CheckoutData extraction (over the v_checkout_parties view)
+## Surfaces merchant/biller, vehicle, and tax context that the thin relational
+## schema buried in the Checkouts.CheckoutData JSON blob. See
+## deploy/ontop/init-db/02_checkout_views.sql for the flattening view.
+##   Party   -> http://example.org/ontology/malipo-insights#party-{PartyKey}
+##   Vehicle -> http://example.org/ontology/malipo-insights#vehicle-{VehicleKey}
+##   TaxDet  -> http://example.org/ontology/malipo-insights#taxdetail-{CheckoutId}
+############################################################
+
+## Biller / Merchant. Our seed is all merchants (billerType MERCHANT), so each
+## party is typed as BOTH :Biller and :Merchant. If non-merchant billers ever
+## appear, split the :Merchant type into its own map with
+## rr:sqlQuery "... WHERE BillerType = 'MERCHANT'".
+map:PartyMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:tableName "v_checkout_parties" ] ;
+    rr:subjectMap [
+        rr:template "http://example.org/ontology/malipo-insights#party-{PartyKey}" ;
+        rr:class :Biller , :Merchant
+    ] ;
+    rr:predicateObjectMap [ rr:predicate :hasPartyName ;
+        rr:objectMap [ rr:column "PartyName" ; rr:datatype xsd:string ] ] ;
+    rr:predicateObjectMap [ rr:predicate :hasPartyId ;
+        rr:objectMap [ rr:column "PartyId" ; rr:datatype xsd:string ] ] ;
+    rr:predicateObjectMap [ rr:predicate :hasBillerType ;
+        rr:objectMap [ rr:column "BillerType" ; rr:datatype xsd:string ] ] ;
+    rr:predicateObjectMap [ rr:predicate :hasTaxId ;
+        rr:objectMap [ rr:column "TaxPin" ; rr:datatype xsd:string ] ] .
+
+## Vehicle (only rows that actually carry a registration)
+map:VehicleMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM v_checkout_parties WHERE VehicleReg IS NOT NULL" ] ;
+    rr:subjectMap [
+        rr:template "http://example.org/ontology/malipo-insights#vehicle-{VehicleKey}" ;
+        rr:class :Vehicle
+    ] ;
+    rr:predicateObjectMap [ rr:predicate :hasRegistrationNumber ;
+        rr:objectMap [ rr:column "VehicleReg" ; rr:datatype xsd:string ] ] ;
+    rr:predicateObjectMap [ rr:predicate :hasMake ;
+        rr:objectMap [ rr:column "VehicleMake" ; rr:datatype xsd:string ] ] ;
+    rr:predicateObjectMap [ rr:predicate :hasModel ;
+        rr:objectMap [ rr:column "VehicleModel" ; rr:datatype xsd:string ] ] .
+
+## Document-level tax detail (one per checkout that carries VAT)
+map:TaxDetailMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT * FROM v_checkout_parties WHERE VatRate IS NOT NULL OR VatAmount IS NOT NULL" ] ;
+    rr:subjectMap [
+        rr:template "http://example.org/ontology/malipo-insights#taxdetail-{CheckoutId}" ;
+        rr:class :TaxDetail
+    ] ;
+    rr:predicateObjectMap [ rr:predicate :taxRate ;
+        rr:objectMap [ rr:column "VatRate" ; rr:datatype xsd:decimal ] ] ;
+    rr:predicateObjectMap [ rr:predicate :taxAmount ;
+        rr:objectMap [ rr:column "VatAmount" ; rr:datatype xsd:decimal ] ] .
+
+## Document-level VAT amount, attached to the SAME receipt IRI as map:CheckoutMap.
+map:CheckoutVatMap a rr:TriplesMap ;
+    rr:logicalTable [ rr:sqlQuery "SELECT CheckoutId, VatAmount FROM v_checkout_parties WHERE VatAmount IS NOT NULL" ] ;
+    rr:subjectMap [
+        rr:template "http://example.org/ontology/malipo-insights#checkout-{CheckoutId}" ;
+        rr:class :Receipt
+    ] ;
+    rr:predicateObjectMap [ rr:predicate :hasVAT ;
+        rr:objectMap [ rr:column "VatAmount" ; rr:datatype xsd:decimal ] ] .
 
 #
 # NOTE — the contextual-enrichment boundary (the point of the KG):

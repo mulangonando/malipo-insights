@@ -24,6 +24,8 @@ export function buildGraph(rows) {
     const itemId = localName(r.item);
     const clusterId = localName(r.cluster);
     const receiptId = r.receipt ? localName(r.receipt) : null;
+    const partyId = r.party ? localName(r.party) : null;
+    const vehicleId = r.vehicle ? localName(r.vehicle) : null;
     const price = r.price != null ? parseFloat(r.price) : null;
 
     addNode(clusterId, 'Cluster', `Cluster ${r.clusterCode}`, {
@@ -34,12 +36,24 @@ export function buildGraph(rows) {
       date: r.date ?? null,
       clusterCode: r.clusterCode,
       receipt: receiptId,
+      merchant: r.partyName ?? null,
     });
     addEdge(itemId, clusterId, 'assignedToCluster', price ?? 0);
 
     if (receiptId) {
-      addNode(receiptId, 'Receipt', `Receipt ${receiptId.replace(/^checkout-/, '').slice(0, 8)}`);
+      addNode(receiptId, 'Receipt', `Receipt ${receiptId.replace(/^checkout-/, '').slice(0, 8)}`, {
+        merchant: r.partyName ?? null,
+      });
       addEdge(receiptId, itemId, 'hasLineItem', price ?? 0);
+
+      if (partyId) {
+        addNode(partyId, 'Merchant', r.partyName || partyId, { partyName: r.partyName ?? null });
+        addEdge(receiptId, partyId, 'hasBiller', 0);
+      }
+      if (vehicleId) {
+        addNode(vehicleId, 'Vehicle', r.vehicleReg || vehicleId, { reg: r.vehicleReg ?? null });
+        addEdge(receiptId, vehicleId, 'concernsVehicle', 0);
+      }
     }
   }
 
@@ -109,6 +123,25 @@ export function priceBands(rows) {
       span: round2(s.max - s.min),
     };
   });
+}
+
+// Avg unit price per merchant (Phase 2). Items without a merchant are skipped.
+export function spendByMerchant(rows) {
+  const byMerchant = new Map();
+  for (const r of rows) {
+    const m = r.partyName;
+    if (!m) continue;
+    if (!byMerchant.has(m)) byMerchant.set(m, []);
+    byMerchant.get(m).push(parseFloat(r.price));
+  }
+  return [...byMerchant.entries()]
+    .map(([merchant, prices]) => ({
+      merchant,
+      avg: round2(sum(prices) / prices.length),
+      total: round2(sum(prices)),
+      count: prices.length,
+    }))
+    .sort((a, b) => b.avg - a.avg);
 }
 
 // Spend trend: total unit price per day (from :hasCheckoutDate).

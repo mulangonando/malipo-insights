@@ -64,6 +64,24 @@ export default function DetailPanel({ node, elements, onSelect }) {
     list = items
       .sort((a, b) => (b.price ?? 0) - (a.price ?? 0))
       .map((m) => ({ id: m.id, label: m.label, price: m.price }));
+  } else if (node.type === 'Merchant' || node.type === 'Vehicle') {
+    const rel = node.type === 'Merchant' ? 'hasBiller' : 'concernsVehicle';
+    const receiptIds = edges.filter((e) => e.target === node.id && e.rel === rel).map((e) => e.source);
+    const receipts = receiptIds.map((id) => nodeById[id]).filter(Boolean);
+    const itemIds = edges
+      .filter((e) => e.rel === 'hasLineItem' && receiptIds.includes(e.source))
+      .map((e) => e.target);
+    const items = itemIds.map((id) => nodeById[id]).filter(Boolean);
+    const total = items.reduce((a, m) => a + (m.price ?? 0), 0);
+    stats = [
+      { num: receipts.length, lbl: 'receipts' },
+      { num: items.length, lbl: 'line items' },
+      { num: total.toFixed(2), lbl: 'spend (KES)' },
+    ];
+    listTitle = 'Line items';
+    list = items
+      .sort((a, b) => (b.price ?? 0) - (a.price ?? 0))
+      .map((m) => ({ id: m.id, label: m.label, price: m.price }));
   }
 
   return (

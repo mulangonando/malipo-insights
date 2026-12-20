@@ -65,6 +65,16 @@ body { background: var(--page); }
   min-width: 240px;
   flex: 1;
 }
+.toolbar select {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  cursor: pointer;
+}
 
 /* ── Main split ──────────────────────────────────────────── */
 .main {

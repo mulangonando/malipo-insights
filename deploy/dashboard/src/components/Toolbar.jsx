@@ -6,6 +6,9 @@ export default function Toolbar({
   onSearch,
   onExpandAll,
   onReset,
+  merchants = [],
+  merchant,
+  onMerchant,
 }) {
   return (
     <div className="toolbar">
@@ -24,6 +27,20 @@ export default function Toolbar({
         />
         <span className="weight-val">{weightMin}</span>
       </div>
+
+      {merchants.length > 0 && (
+        <div className="control">
+          <label htmlFor="merchant">merchant</label>
+          <select id="merchant" value={merchant} onChange={(e) => onMerchant(e.target.value)}>
+            <option value="">All merchants</option>
+            {merchants.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       <button onClick={onExpandAll}>Expand All</button>
       <button className="ghost" onClick={onReset}>

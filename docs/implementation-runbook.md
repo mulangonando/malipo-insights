@@ -11,7 +11,7 @@ The sequenced, step-by-step build for the five workstreams. Companion docs:
 | Phase | Workstream | Runs where | Status |
 |---|---|---|---|
 | 1 | Oracle Cloud VM — host current stack | Your cloud account + SSH | ⬜ |
-| 2 | `CheckoutData` JSON extraction + tenancy | Repo (code) | ⬜ |
+| 2 | `CheckoutData` JSON extraction + tenancy | Repo (code) | 🟡 |
 | 3 | Visualization dashboard (KG + outputs) | Repo (code) | 🟡 |
 | 4 | `ML_Anomalies` write-back loop | Repo (code) | ⬜ |
 | 5 | PyKEEN recommendation pipeline | Repo (code) | ⬜ |
@@ -197,6 +197,14 @@ maps in `ontology/mappings/malipo-r2rml.ttl`.
 
 **Done when:** a SPARQL query returns receipts filtered to one merchant, with VAT and
 vehicle context, over live data.
+
+> **Status (done):** extraction is implemented via a `v_checkout_parties` view
+> (`deploy/ontop/init-db/02_checkout_views.sql`, `JSON_EXTRACT`/`JSON_UNQUOTE` —
+> MariaDB 10.4 has no `JSON_TABLE`) + R2RML maps emitting `:Biller`/`:Merchant`,
+> `:Vehicle`, `:TaxDetail` and `:hasVAT`. Seed is an enriched nested Kenyan/eTIMS
+> shape (tolerant view falls back to the old flat keys). The dashboard shows
+> Merchant/Vehicle nodes and a client-side merchant filter. **Still open:**
+> server-side tenant *enforcement* + benchmark anonymization (needs the auth layer).
 
 ---
 

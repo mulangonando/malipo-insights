@@ -23,7 +23,7 @@ const tooltipStyle = {
 };
 
 export default function Charts({ data }) {
-  const { spend, bands, trend } = data;
+  const { spend, bands, trend, merchants } = data;
 
   return (
     <div className="charts">
@@ -104,6 +104,33 @@ export default function Charts({ data }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
+      {/* 4 — avg price by merchant (Phase 2): magnitude, sequential single hue */}
+      {merchants && merchants.length > 0 && (
+        <div className="card">
+          <h3>Avg price by merchant</h3>
+          <p className="sub">Average line-item unit price per merchant (KES)</p>
+          <ResponsiveContainer width="100%" height={220}>
+            <BarChart
+              layout="vertical"
+              data={merchants}
+              margin={{ top: 8, right: 16, bottom: 4, left: 8 }}
+            >
+              <CartesianGrid horizontal={false} stroke={INK.grid} />
+              <XAxis type="number" tick={axis} tickLine={false} axisLine={{ stroke: INK.baseline }} />
+              <YAxis
+                type="category"
+                dataKey="merchant"
+                tick={axis}
+                tickLine={false}
+                axisLine={false}
+                width={130}
+              />
+              <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'rgba(37,125,224,0.06)' }} />
+              <Bar dataKey="avg" fill={CHART.primary} radius={[0, 4, 4, 0]} maxBarSize={22} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
     </div>
   );
 }

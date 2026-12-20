@@ -7,7 +7,7 @@ cytoscape.use(fcose);
 
 const typeStyles = Object.entries(NODE_TYPES).map(([type, t]) => ({
   selector: `node[type="${type}"]`,
-  style: { 'background-color': t.light, width: t.size, height: t.size },
+  style: { 'background-color': t.light, width: t.size, height: t.size, shape: t.shape },
 }));
 
 const LAYOUT = {
@@ -54,12 +54,19 @@ export default function Explorer({ elements, weightMin, search, selectedId, onSe
         {
           selector: 'edge',
           style: {
-            width: 'mapData(weight, 0, 90, 1.5, 6)',
+            width: 1.5,
             'line-color': INK.edge,
             'curve-style': 'bezier',
             'target-arrow-shape': 'triangle',
             'target-arrow-color': INK.edge,
             'arrow-scale': 0.8,
+          },
+        },
+        {
+          // price-bearing edges carry the weight as width + label
+          selector: 'edge[rel="hasLineItem"], edge[rel="assignedToCluster"]',
+          style: {
+            width: 'mapData(weight, 0, 600, 1.5, 7)',
             label: 'data(weight)',
             'font-size': 8,
             color: INK.textSecondary,
@@ -67,6 +74,11 @@ export default function Explorer({ elements, weightMin, search, selectedId, onSe
             'text-background-opacity': 0.85,
             'text-background-padding': 1,
           },
+        },
+        {
+          // structural edges (merchant / vehicle) — dashed, recessive, no label
+          selector: 'edge[rel="hasBiller"], edge[rel="concernsVehicle"]',
+          style: { 'line-style': 'dashed', 'line-color': '#c4ccd6', 'target-arrow-color': '#c4ccd6' },
         },
         { selector: '.hidden', style: { display: 'none' } },
         { selector: '.dim', style: { opacity: 0.18 } },
@@ -114,13 +126,12 @@ export default function Explorer({ elements, weightMin, search, selectedId, onSe
     cy.batch(() => {
       cy.elements().removeClass('hidden dim sel hl match');
 
-      // weight (price) threshold — hide line items below it and now-dangling edges/receipts.
+      // weight (price) threshold — hide line items below it, then any receipt /
+      // merchant / vehicle left with nothing visible, then dangling edges.
       const hidden = cy.collection();
       cy.nodes('[type="LineItem"]').forEach((n) => {
         if ((n.data('price') ?? 0) < weightMin) hidden.merge(n);
       });
-      // edges touching a hidden node
-      hidden.connectedEdges().forEach((e) => hidden.merge(e));
       // receipts left with no visible line item
       cy.nodes('[type="Receipt"]').forEach((r) => {
         const visibleItems = r
@@ -129,6 +140,16 @@ export default function Explorer({ elements, weightMin, search, selectedId, onSe
           .filter((n) => !hidden.contains(n));
         if (visibleItems.length === 0) hidden.merge(r);
       });
+      // merchants / vehicles left with no visible receipt
+      cy.nodes('[type="Merchant"], [type="Vehicle"]').forEach((p) => {
+        const visibleReceipts = p
+          .connectedEdges()
+          .connectedNodes('[type="Receipt"]')
+          .filter((n) => !hidden.contains(n));
+        if (visibleReceipts.length === 0) hidden.merge(p);
+      });
+      // any edge touching a hidden node
+      hidden.connectedEdges().forEach((e) => hidden.merge(e));
       hidden.addClass('hidden');
 
       // search — mark matches, dim the rest
