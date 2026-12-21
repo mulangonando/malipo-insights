@@ -1,17 +1,20 @@
-# Deploying Malipo Insights (KG endpoint + dashboard)
+# Deploying Malipo Insights (auth gateway + KG endpoint + dashboard)
 
 This is the one-stop guide to stand the service up on a server for the team. It
-brings up three containers with a single `docker compose` command:
+brings up four containers with a single `docker compose` command:
 
 | Container | What it is | Port |
 |---|---|---|
 | `db` | MariaDB 10.4, seeded with sample invoice data on first boot | internal only |
-| `ontop` | Ontop **SPARQL endpoint** (virtual KG over the DB) + query UI | **8080** |
+| `ontop` | Ontop **SPARQL endpoint** (virtual KG over the DB) | **localhost-only** |
+| `gateway` | FastAPI **auth + SPARQL proxy** (login, JWT) — the only public way to the data | **8090** |
 | `dashboard` | React + Cytoscape **KG dashboard**, served by nginx | **8088** |
 
-The dashboard is a static app that queries the SPARQL endpoint **from each
-viewer's browser** — so both ports must be reachable by the team, not just by the
-server. (For the full Oracle Cloud VM walkthrough — account, VM shape, SSH — see
+**Auth is required.** Ontop is bound to `127.0.0.1` (not public) — all data access
+goes through the gateway, which requires a logged-in user. The browser talks to the
+**gateway (8090)** and the **dashboard (8088)**; both must be reachable by the team.
+Port 8080 (Ontop) is **not** exposed to the internet. (For the full Oracle Cloud VM
+walkthrough — account, VM shape, SSH — see
 [`../docs/implementation-runbook.md`](../docs/implementation-runbook.md) Phase 1.)
 
 ---
@@ -19,9 +22,9 @@ server. (For the full Oracle Cloud VM walkthrough — account, VM shape, SSH —
 ## Prerequisites
 
 - A Linux host (cloud VM) with **Docker Engine + Compose v2**.
-- **Outbound internet at build time** — the build pulls base images and the MariaDB
-  JDBC driver.
-- Ability to open inbound TCP **8080** and **8088** to the team.
+- **Outbound internet at build time** — the build pulls base images, the MariaDB JDBC
+  driver, and the gateway's Python packages.
+- Ability to open inbound TCP **8088** (dashboard) and **8090** (gateway) to the team.
 
 ## Deploy — the whole stack
 
@@ -30,100 +33,100 @@ git clone <your-repo-url> malipo
 cd malipo/deploy/ontop
 
 cp ontop.properties.example ontop.properties   # bundled DB — no edits needed
-cp .env.example .env                           # leave values as-is (see note below)
+cp .env.example .env                            # SET A REAL JWT_SECRET (see below)
 
 docker compose up -d --build
 ```
 
-What `--build` does: builds the Ontop image **with the JDBC driver baked in** (no
-manual jar download), and builds the dashboard (Vite → nginx). First boot seeds the
-database. Give Ontop ~30–60 s to start its JVM.
+`--build` builds the Ontop image (JDBC driver baked in), the gateway (FastAPI), and
+the dashboard (Vite → nginx). First boot seeds the database. Give it ~30–60 s.
 
-> **Why the two `cp` lines are required:** `ontop.properties` and `.env` are
-> gitignored (they can hold secrets), so they do **not** arrive via `git clone`.
-> Copy them from the `.example` files. For the bundled self-contained DB, no edits
-> are needed.
+> **Why the two `cp` lines are required:** `ontop.properties` and `.env` are gitignored
+> (they hold secrets), so they do **not** arrive via `git clone`. Copy them from the
+> `.example` files.
+>
+> **⚠️ Edit `.env` before a real deploy:**
+> - `JWT_SECRET` — set a long random string (e.g. `openssl rand -hex 32`). The default
+>   is a placeholder; anyone who knows it can forge logins.
+> - `ALLOW_OPEN_REGISTRATION` — `true` lets anyone self-register (fine for an early
+>   team demo). Set `false` once your accounts exist to stop new sign-ups.
 
 ## Open the ports (two layers on a cloud VM — both required)
 
-**(a) Cloud security list / firewall** — add ingress rules for TCP **8080** and
-**8088** (source `0.0.0.0/0`, or restrict to the team's IP range).
+**(a) Cloud security list / firewall** — ingress rules for TCP **8088** and **8090**
+(source `0.0.0.0/0`, or restrict to the team's IP range). Do **not** open 8080.
 
 **(b) The instance's own firewall** — Oracle Ubuntu images block everything by default:
 ```bash
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 8080 -j ACCEPT
 sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 8088 -j ACCEPT
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 8090 -j ACCEPT
 sudo netfilter-persistent save    # persist across reboot
 ```
 
 ## Verify
 
 ```bash
-./smoke-test.sh http://localhost:8080/sparql     # expect 4 seed rows
+# Ontop is private — this runs on the server's localhost:
+./smoke-test.sh http://localhost:8080/sparql       # expect seed rows
+curl -s http://localhost:8090/health                # {"status":"ok",...}
 ```
-Then from a browser:
-- **http://<PUBLIC_IP>:8080** — Ontop SPARQL UI.
-- **http://<PUBLIC_IP>:8088** — the KG dashboard: a force-directed graph (receipts,
-  line items, clusters) plus spend/price/trend charts.
+Then from a browser open **http://<PUBLIC_IP>:8088** — you should see a **login
+screen**. Register an account, sign in, and the force-directed graph + charts load
+(fetched through the authenticated gateway).
 
-**Done when** the dashboard shows the graph and charts populated from live data.
+**Done when** a registered user signs in and the dashboard shows live data.
 
 ---
 
-## How the dashboard finds the endpoint (important)
+## How the dashboard reaches the gateway (important)
 
-The browser queries SPARQL, so the endpoint URL must be reachable from each
-teammate's machine — **not** `localhost`. The app handles this automatically:
+The browser calls the gateway, so its URL must be reachable from each teammate's
+machine — **not** `localhost`. Handled automatically:
 
-- **Default (recommended): leave `DASHBOARD_SPARQL_ENDPOINT` blank in `.env`.** The
-  dashboard auto-detects the endpoint as `http://<the-host-you-opened-the-page-on>:8080/sparql`.
-  So opening `http://<PUBLIC_IP>:8088` "just works" with no edit.
-- **Override only if Ontop runs on a different host/port** than the dashboard — then
-  set `DASHBOARD_SPARQL_ENDPOINT=http://<ontop-host>:8080/sparql` in `.env` and
-  `docker compose up -d dashboard` to recreate the container.
+- **Default (recommended): leave `DASHBOARD_API_ENDPOINT` blank in `.env`.** The app
+  auto-detects the gateway as `http://<the-host-you-opened-the-page-on>:8090`. Opening
+  `http://<PUBLIC_IP>:8088` "just works".
+- **Override only if the gateway runs on a different host/port** — set
+  `DASHBOARD_API_ENDPOINT=http://<gateway-host>:8090` and `docker compose up -d dashboard`.
 
-## Must stay plain HTTP (the mixed-content trap)
+## Must stay plain HTTP, or go full HTTPS (the mixed-content trap)
 
-If you serve the dashboard over **HTTPS** but Ontop over **HTTP**, browsers block the
-SPARQL call as *mixed content* and the dashboard shows blank. Options:
-- Keep both on plain HTTP (`http://IP:8088` → `http://IP:8080`), **or**
-- Put Ontop behind HTTPS too (a reverse proxy terminating TLS for both).
+If the dashboard is served over **HTTPS** but the gateway over **HTTP**, browsers block
+the call as *mixed content* and the dashboard shows blank. Either keep both on plain
+HTTP (`http://IP:8088` → `http://IP:8090`), or put **both** behind HTTPS (a reverse
+proxy terminating TLS). Tokens travel in the clear on plain HTTP — fine for an internal
+demo, but add TLS before real invoice data.
 
 ---
 
 ## Day-2 operations
 
 ```bash
-# Update to the latest code
-git pull && docker compose up -d --build
-
-# Logs
-docker compose logs -f ontop        # or: dashboard, db
-
-# Restart (containers already restart on reboot — restart: unless-stopped)
-docker compose restart
-
-# Stop everything (keeps the DB volume)
-docker compose down
-
-# Stop AND wipe the database (re-seeds on next up)
-docker compose down -v
+git pull && docker compose up -d --build        # update to latest code
+docker compose logs -f gateway                   # or: ontop, dashboard, db
+docker compose restart                            # containers also restart on reboot
+docker compose down                               # stop (keeps the DB volume)
+docker compose down -v                            # stop AND wipe the DB (re-seeds next up)
 ```
+
+**Lock down registration** once your team has accounts: set `ALLOW_OPEN_REGISTRATION=false`
+in `.env`, then `docker compose up -d gateway`. Existing logins keep working; no new
+sign-ups.
 
 ## Using the real production DB instead of the bundled one
 
-Edit `ontop.properties` and point the `jdbc.*` values at the production MariaDB. The
-schema (`Clusters`, `ClusterItems`, `Checkouts`) is identical to the bundled one, so
-nothing else changes. You can then remove the `db` service from the compose file if
-you no longer want the bundled database.
+Edit `ontop.properties` and point the `jdbc.*` values at the production MariaDB (same
+`Clusters`/`ClusterItems`/`Checkouts` schema). You can then remove the `db` service.
+The gateway also uses this DB for its own `app_users` table (a Python-owned table,
+separate from the C#/EF tables).
 
 ## Low-memory host (e.g. 1 GB VM)
 
-- Add swap and use the memory overlay: see
+- Add swap + the memory overlay: see
   [`../docs/implementation-runbook.md`](../docs/implementation-runbook.md) §1.2b, then
   `docker compose -f docker-compose.yml -f docker-compose.micro.yml up -d --build`.
-- The Vite build is memory-heavy and may OOM on a 1 GB host. If so, build the
-  dashboard elsewhere (your laptop or a bigger box) or add swap before `--build`.
+- The Vite (dashboard) and pip (gateway) builds are memory-heavy and may OOM on 1 GB.
+  Build elsewhere or add swap before `--build`.
 
 ---
 
@@ -131,8 +134,11 @@ you no longer want the bundled database.
 
 | Symptom | Cause / fix |
 |---|---|
-| Dashboard loads, but **graph & charts are empty** | The browser can't reach the SPARQL endpoint. Check port **8080** is open to the team; check you're not on HTTPS→HTTP (mixed content); confirm `curl http://<IP>:8080/sparql` works from your machine. |
-| **Ontop exits / unhealthy** at startup | MariaDB isn't healthy yet. `docker compose logs db`. Ontop retries once the DB passes its healthcheck. |
-| **`smoke-test` returns empty bindings** | Endpoint up but no seed rows. `docker compose down -v && docker compose up -d --build` to re-run the seed SQL. |
+| Dashboard loads, but stuck on **login / "cannot reach gateway"** | The browser can't reach the gateway. Check port **8090** is open to the team; check you're not on HTTPS→HTTP (mixed content); `curl http://<IP>:8090/health` from your machine. |
+| **Graph & charts empty after login** | Gateway can't reach Ontop. `docker compose logs gateway` (look for "Ontop unreachable"); confirm `ontop` is healthy. |
+| **Register/login returns 422** | Invalid email format (e.g. reserved TLDs like `.test`/`.example` are rejected). Use a real domain. |
+| **Register returns 403** | `ALLOW_OPEN_REGISTRATION=false`. Flip it in `.env` + `docker compose up -d gateway`, or have an admin create the account. |
+| **Ontop exits / unhealthy** at startup | MariaDB isn't healthy yet. `docker compose logs db`. Ontop retries after the DB healthcheck passes. |
+| **`smoke-test` empty bindings** | No seed rows. `docker compose down -v && docker compose up -d --build` re-runs the seed SQL. |
 | **Build fails pulling images / `docker-credential-*` not found** | Build host has no outbound internet, or a local Docker-Desktop credential-helper issue (local Macs only — not a Linux VM concern). |
-| **Port 8080 or 8088 already in use** | Change `ONTOP_PORT` / `DASHBOARD_PORT` in `.env`. |
+| **Port already in use** | Change `DASHBOARD_PORT` / `GATEWAY_PORT` / `ONTOP_PORT` in `.env`. |

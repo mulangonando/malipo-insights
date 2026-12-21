@@ -1,33 +1,32 @@
-// Minimal SPARQL-over-HTTP client for the Ontop endpoint.
-// Mirrors deploy/ontop/smoke-test.sh: POST form-urlencoded `query`, ask for JSON.
+// SPARQL client — now routed through the authenticated gateway (/sparql).
+// Sends the JWT as a Bearer token; a 401 clears it so the app returns to login.
 
-// Default: the SPARQL endpoint is assumed to live on the SAME host that served this
-// page, on port 8080. So opening http://<server-ip>:8088 queries http://<server-ip>:8080
-// with no config needed. config.js (window.MALIPO.sparqlEndpoint) overrides this when
-// Ontop lives elsewhere.
-export function defaultEndpoint() {
-  if (typeof window === 'undefined' || !window.location?.hostname) {
-    return 'http://localhost:8080/sparql';
-  }
-  return `${window.location.protocol}//${window.location.hostname}:8080/sparql`;
-}
+import { apiBase, getToken, logout } from './auth.js';
 
 export function getEndpoint() {
-  const cfg = typeof window !== 'undefined' ? window.MALIPO : undefined;
-  return (cfg && cfg.sparqlEndpoint) || defaultEndpoint();
+  return `${apiBase()}/sparql`;
 }
+
+// Thrown on 401 so callers (App) can drop back to the login screen.
+export class AuthError extends Error {}
 
 // Runs a SELECT and returns an array of plain objects: one per binding row,
 // each key mapped to the binding's string value (type info dropped — callers cast).
 export async function postSparql(query, endpoint = getEndpoint()) {
+  const token = getToken();
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Accept: 'application/sparql-results+json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: new URLSearchParams({ query }).toString(),
   });
+  if (res.status === 401) {
+    logout();
+    throw new AuthError('Session expired — please sign in again.');
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`SPARQL ${res.status} ${res.statusText}: ${text.slice(0, 300)}`);

@@ -154,3 +154,68 @@ body { background: var(--page); }
   color: var(--text-secondary);
 }
 .status.error { color: #dc3c3d; }
+
+/* ── Login ───────────────────────────────────────────────── */
+.login-wrap {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--page);
+  padding: 24px;
+}
+.login-card {
+  width: 320px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 28px 26px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+}
+.login-card h1 { font-size: 20px; color: var(--accent); margin: 0; }
+.login-sub { font-size: 13px; color: var(--text-secondary); margin: 4px 0 18px; }
+.login-card label { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+.login-card input {
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+.login-card button[type='submit'] {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  margin-top: 4px;
+}
+.login-card button[type='submit']:disabled { opacity: 0.6; cursor: default; }
+.login-toggle {
+  font: inherit;
+  font-size: 12px;
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  margin-top: 12px;
+}
+.login-error {
+  font-size: 12px;
+  color: #dc3c3d;
+  background: #fdecec;
+  border-radius: 7px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+}
+
+/* signed-in user block in the toolbar */
+.toolbar-user { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.toolbar-user .who { font-size: 12px; color: var(--text-secondary); }

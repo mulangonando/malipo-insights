@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { postSparql, getEndpoint } from './sparql.js';
+import { postSparql, getEndpoint, AuthError } from './sparql.js';
+import { me, logout as doLogout } from './auth.js';
 import { GRAPH_QUERY } from './queries.js';
 import { buildGraph, spendByCluster, priceBands, spendTrend, spendByMerchant } from './graph.js';
+import Login from './components/Login.jsx';
 import Toolbar from './components/Toolbar.jsx';
 import Explorer from './components/Explorer.jsx';
 import Legend from './components/Legend.jsx';
@@ -9,6 +11,43 @@ import DetailPanel from './components/DetailPanel.jsx';
 import Charts from './components/Charts.jsx';
 
 export default function App() {
+  const [authed, setAuthed] = useState(null); // null = checking, false = login, true = in
+  const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    me().then((u) => {
+      setUser(u);
+      setAuthed(!!u);
+    });
+  }, []);
+
+  if (authed === null) {
+    return <div className="status">Checking session…</div>;
+  }
+  if (!authed) {
+    return (
+      <Login
+        onAuthed={async () => {
+          setUser(await me());
+          setAuthed(true);
+        }}
+      />
+    );
+  }
+
+  return (
+    <Dashboard
+      user={user}
+      onLogout={() => {
+        doLogout();
+        setUser(null);
+        setAuthed(false);
+      }}
+    />
+  );
+}
+
+function Dashboard({ user, onLogout }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -23,11 +62,16 @@ export default function App() {
     let alive = true;
     postSparql(GRAPH_QUERY)
       .then((r) => alive && (setRows(r), setLoading(false)))
-      .catch((e) => alive && (setError(e.message), setLoading(false)));
+      .catch((e) => {
+        if (!alive) return;
+        if (e instanceof AuthError) return onLogout();
+        setError(e.message);
+        setLoading(false);
+      });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [onLogout]);
 
   // Tenancy demo: scope every view to one merchant (the :hasBiller filter), client-side.
   const merchants = useMemo(
@@ -80,6 +124,8 @@ export default function App() {
           setSelectedId(null);
           setResetKey((k) => k + 1);
         }}
+        user={user}
+        onLogout={onLogout}
       />
 
       <div className="main">
@@ -103,7 +149,7 @@ export default function App() {
 
       <div className={`status${error ? ' error' : ''}`}>
         {loading && `Querying ${getEndpoint()} …`}
-        {error && `Could not reach the SPARQL endpoint (${getEndpoint()}): ${error}`}
+        {error && `Could not reach the gateway (${getEndpoint()}): ${error}`}
         {!loading && !error &&
           `${counts.Receipt} receipts · ${counts.LineItem} line items · ${counts.Cluster} clusters · ${counts.Merchant} merchants · ${counts.Vehicle} vehicles — from ${getEndpoint()}`}
       </div>

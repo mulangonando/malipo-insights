@@ -9,6 +9,8 @@ export default function Toolbar({
   merchants = [],
   merchant,
   onMerchant,
+  user,
+  onLogout,
 }) {
   return (
     <div className="toolbar">
@@ -53,6 +55,15 @@ export default function Toolbar({
         value={search}
         onChange={(e) => onSearch(e.target.value)}
       />
+
+      {user && (
+        <div className="toolbar-user">
+          <span className="who">{user.email}</span>
+          <button className="ghost" onClick={onLogout}>
+            Log out
+          </button>
+        </div>
+      )}
     </div>
   );
 }
