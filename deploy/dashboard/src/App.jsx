@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { postSparql, getEndpoint, AuthError } from './sparql.js';
+import { fetchGraph, getEndpoint, AuthError } from './sparql.js';
 import { me, logout as doLogout } from './auth.js';
-import { GRAPH_QUERY } from './queries.js';
 import { buildGraph, spendByCluster, priceBands, spendTrend, spendByMerchant } from './graph.js';
 import Login from './components/Login.jsx';
 import Toolbar from './components/Toolbar.jsx';
@@ -60,7 +59,7 @@ function Dashboard({ user, onLogout }) {
 
   useEffect(() => {
     let alive = true;
-    postSparql(GRAPH_QUERY)
+    fetchGraph()
       .then((r) => alive && (setRows(r), setLoading(false)))
       .catch((e) => {
         if (!alive) return;
@@ -73,7 +72,8 @@ function Dashboard({ user, onLogout }) {
     };
   }, [onLogout]);
 
-  // Tenancy demo: scope every view to one merchant (the :hasBiller filter), client-side.
+  // Within the server-scoped data, the merchant dropdown is a view convenience
+  // (admins see several merchants; a scoped user sees only their own).
   const merchants = useMemo(
     () => [...new Set(rows.map((r) => r.partyName).filter(Boolean))].sort(),
     [rows],

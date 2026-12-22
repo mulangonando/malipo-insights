@@ -11,7 +11,7 @@ The sequenced, step-by-step build for the five workstreams. Companion docs:
 | Phase | Workstream | Runs where | Status |
 |---|---|---|---|
 | 1 | Oracle Cloud VM — host current stack | Your cloud account + SSH | ⬜ |
-| 2 | `CheckoutData` JSON extraction + tenancy | Repo (code) | 🟡 |
+| 2 | `CheckoutData` JSON extraction + tenancy | Repo (code) | ✅ |
 | 3 | Visualization dashboard (KG + outputs) | Repo (code) | 🟡 |
 | 4 | `ML_Anomalies` write-back loop | Repo (code) | ⬜ |
 | 5 | PyKEEN recommendation pipeline | Repo (code) | ⬜ |
@@ -203,8 +203,19 @@ vehicle context, over live data.
 > MariaDB 10.4 has no `JSON_TABLE`) + R2RML maps emitting `:Biller`/`:Merchant`,
 > `:Vehicle`, `:TaxDetail` and `:hasVAT`. Seed is an enriched nested Kenyan/eTIMS
 > shape (tolerant view falls back to the old flat keys). The dashboard shows
-> Merchant/Vehicle nodes and a client-side merchant filter. **Still open:**
-> server-side tenant *enforcement* + benchmark anonymization (needs the auth layer).
+> Merchant/Vehicle nodes and a merchant filter.
+>
+> **Server-side tenant enforcement: DONE.** A self-hosted FastAPI gateway
+> (`deploy/gateway/`) fronts Ontop (now bound to localhost). The dashboard reads via
+> `GET /graph`; the gateway *owns* the query and injects a mandatory scope filter
+> (`?receipt :hasBiller ?p . ?p :hasTaxId "<user PIN>"`), so a user cannot read outside
+> their scope — the client never sends SPARQL. Scope is configurable
+> (`SCOPE_MODE=biller|tenant|none`, default `biller`; flip to `tenant` once a
+> tenant/org field exists by repointing `SCOPE_SUBJECT`/`SCOPE_PREDICATE`). Admins
+> bypass scoping and assign scopes via `PATCH /admin/users/{id}`; first registrant is
+> admin. Raw `POST /sparql` is admin-only. See `deploy/README.md` → *Multi-tenant data
+> scoping*. **Still open:** benchmark anonymization (k-anonymized cross-tenant price
+> comparisons).
 
 ---
 

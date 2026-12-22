@@ -10,6 +10,24 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_ttl_min: int = 720  # 12h
     allow_open_registration: bool = True
+    # When true, a user may claim their own data scope at registration. Insecure
+    # (anyone could claim any merchant) — leave false so an admin assigns scopes.
+    allow_self_scope: bool = False
+
+    # ---- Per-tenant data scoping (server-side enforcement) ----
+    # Mode decides how a non-admin user is restricted to their own rows:
+    #   none   - no scoping; every logged-in user sees all data (single-tenant).
+    #   biller - scope by the receipt's biller identity (default; works today).
+    #   tenant - scope by a dedicated tenant/org id (flip to this once the
+    #            checkout data carries that field — only the two scope_* paths
+    #            below change, nothing else).
+    scope_mode: str = "biller"
+    # The ontology path from a receipt to the value we match the user against.
+    #   scope_subject   : receipt -> scope entity   (biller: :hasBiller)
+    #   scope_predicate : scope entity -> its id     (biller: :hasTaxId = KRA PIN)
+    # For tenant mode, repoint these at the tenant entity/predicate.
+    scope_subject: str = ":hasBiller"
+    scope_predicate: str = ":hasTaxId"
 
     # Database (reuses the bundled MariaDB; app_users is a Python-owned table)
     db_host: str = "db"

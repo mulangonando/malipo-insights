@@ -1,5 +1,7 @@
-// SPARQL query strings for the Malipo KG. Prefix and terms match
-// ontology/mappings/malipo-r2rml.ttl and deploy/ontop/smoke-test.sh.
+// Reference only. The canonical graph query now lives SERVER-SIDE in the gateway
+// (deploy/gateway/app/scope.py), which scopes it per signed-in user and serves it
+// at GET /graph. The dashboard no longer sends SPARQL. This copy is kept for
+// documentation / local experiments; keep it in sync with scope.py if you edit it.
 
 export const PREFIX = `PREFIX : <http://example.org/ontology/malipo-insights#>`;
 

@@ -6,7 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .db import init_db
+from .routes_admin import router as admin_router
 from .routes_auth import router as auth_router
+from .routes_data import router as data_router
 from .routes_sparql import router as sparql_router
 
 
@@ -27,9 +29,15 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(data_router)
 app.include_router(sparql_router)
+app.include_router(admin_router)
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "open_registration": settings.allow_open_registration}
+    return {
+        "status": "ok",
+        "open_registration": settings.allow_open_registration,
+        "scope_mode": settings.scope_mode,
+    }

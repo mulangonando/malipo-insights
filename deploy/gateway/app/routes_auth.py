@@ -14,6 +14,9 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class Credentials(BaseModel):
     email: EmailStr
     password: str
+    # Optional self-assigned data scope (e.g. the merchant's KRA PIN). Honored
+    # only when ALLOW_SELF_SCOPE is on; ignored otherwise (admins assign scopes).
+    tenant_id: str | None = None
 
 
 class TokenOut(BaseModel):
@@ -39,7 +42,17 @@ def register(body: Credentials, db: Session = Depends(get_db)):
     if exists is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
 
-    user = AppUser(email=body.email, password_hash=hash_password(body.password))
+    # Bootstrap: the very first account is an admin (can see all data and assign
+    # scopes/roles to everyone who registers after). Everyone else is a plain user.
+    first_user = db.scalar(select(AppUser.id).limit(1)) is None
+    tenant_id = body.tenant_id if settings.allow_self_scope else None
+
+    user = AppUser(
+        email=body.email,
+        password_hash=hash_password(body.password),
+        role="admin" if first_user else "user",
+        tenant_id=tenant_id,
+    )
     db.add(user)
     db.commit()
     db.refresh(user)

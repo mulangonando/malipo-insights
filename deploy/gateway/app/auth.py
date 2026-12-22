@@ -53,3 +53,11 @@ def current_user(
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User no longer exists")
     return user
+
+
+def require_admin(user: AppUser = Depends(current_user)) -> AppUser:
+    """Dependency that rejects non-admins (403). Note: role is read fresh from the
+    DB by current_user, so a demotion takes effect on the next request."""
+    if user.role != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin only")
+    return user

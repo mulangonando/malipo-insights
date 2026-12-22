@@ -89,6 +89,38 @@ machine — **not** `localhost`. Handled automatically:
 - **Override only if the gateway runs on a different host/port** — set
   `DASHBOARD_API_ENDPOINT=http://<gateway-host>:8090` and `docker compose up -d dashboard`.
 
+## Multi-tenant data scoping (who sees which rows)
+
+Logging in is not the whole story: a logged-in user should see **only their own
+merchant's** data. That is enforced **server-side** — the dashboard calls `GET /graph`
+and the gateway builds the (scoped) query itself, so a user cannot widen their view by
+crafting their own SPARQL. (The raw `POST /sparql` passthrough still exists but is
+**admin-only**, for debugging.)
+
+How it works (`SCOPE_MODE` in `.env`):
+
+- **`biller`** (default): each user is tied to one merchant by the merchant's **KRA PIN**,
+  stored in that user's record. Users with no PIN assigned see nothing (fail-closed).
+- **`tenant`**: same machinery against a dedicated tenant/org id — flip to this once the
+  checkout data carries that field, and repoint `SCOPE_SUBJECT`/`SCOPE_PREDICATE`.
+- **`none`**: single-tenant; every logged-in user sees all data.
+
+**Admins** (`role = admin`) bypass scoping and see everything, and are the ones who
+assign scopes. **The first account to register becomes an admin** — so register your
+own account first on a fresh deployment.
+
+Assign a user to their merchant (admin token required):
+```bash
+# list users to find the id
+curl -s http://<IP>:8090/admin/users -H "Authorization: Bearer $ADMIN_TOKEN"
+# attach user 2 to a merchant by KRA PIN (biller mode)
+curl -s -X PATCH http://<IP>:8090/admin/users/2 \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"tenant_id":"P051234567A"}'          # or {"role":"admin"} to promote
+```
+The user must **log in again** for a scope/role change to take effect (it's carried in
+their token). Setting `"tenant_id":""` clears the scope (user then sees nothing).
+
 ## Must stay plain HTTP, or go full HTTPS (the mixed-content trap)
 
 If the dashboard is served over **HTTPS** but the gateway over **HTTP**, browsers block
@@ -136,6 +168,7 @@ separate from the C#/EF tables).
 |---|---|
 | Dashboard loads, but stuck on **login / "cannot reach gateway"** | The browser can't reach the gateway. Check port **8090** is open to the team; check you're not on HTTPS→HTTP (mixed content); `curl http://<IP>:8090/health` from your machine. |
 | **Graph & charts empty after login** | Gateway can't reach Ontop. `docker compose logs gateway` (look for "Ontop unreachable"); confirm `ontop` is healthy. |
+| **"No data scope assigned" / 403 after login** | Expected in `biller`/`tenant` mode until an admin assigns the user a scope — see *Multi-tenant data scoping*. (Admins and `SCOPE_MODE=none` are never scoped.) |
 | **Register/login returns 422** | Invalid email format (e.g. reserved TLDs like `.test`/`.example` are rejected). Use a real domain. |
 | **Register returns 403** | `ALLOW_OPEN_REGISTRATION=false`. Flip it in `.env` + `docker compose up -d gateway`, or have an admin create the account. |
 | **Ontop exits / unhealthy** at startup | MariaDB isn't healthy yet. `docker compose logs db`. Ontop retries after the DB healthcheck passes. |
