@@ -59,9 +59,9 @@ services:
       JWT_SECRET: "${JWT_SECRET:-change-me-in-prod}"
       ALLOW_OPEN_REGISTRATION: "${ALLOW_OPEN_REGISTRATION:-true}"
       ALLOW_SELF_SCOPE: "${ALLOW_SELF_SCOPE:-false}"
-      SCOPE_MODE: "${SCOPE_MODE:-biller}"
-      SCOPE_SUBJECT: "${SCOPE_SUBJECT:-:hasBiller}"
-      SCOPE_PREDICATE: "${SCOPE_PREDICATE:-:hasTaxId}"
+      SCOPE_MODE: "${SCOPE_MODE:-tenant}"
+      SCOPE_SUBJECT: "${SCOPE_SUBJECT:-:belongsToTenant}"
+      SCOPE_PREDICATE: "${SCOPE_PREDICATE:-:hasTenantId}"
       ONTOP_URL: "http://ontop:8080/sparql"
       DB_HOST: db
       DB_NAME: malipo

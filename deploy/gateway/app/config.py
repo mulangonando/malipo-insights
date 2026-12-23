@@ -17,17 +17,14 @@ class Settings(BaseSettings):
     # ---- Per-tenant data scoping (server-side enforcement) ----
     # Mode decides how a non-admin user is restricted to their own rows:
     #   none   - no scoping; every logged-in user sees all data (single-tenant).
-    #   biller - scope by the receipt's biller identity (default; works today).
-    #   tenant - scope by a dedicated tenant/org id (flip to this once the
-    #            checkout data carries that field — only the two scope_* paths
-    #            below change, nothing else).
-    scope_mode: str = "biller"
-    # The ontology path from a receipt to the value we match the user against.
-    #   scope_subject   : receipt -> scope entity   (biller: :hasBiller)
-    #   scope_predicate : scope entity -> its id     (biller: :hasTaxId = KRA PIN)
-    # For tenant mode, repoint these at the tenant entity/predicate.
-    scope_subject: str = ":hasBiller"
-    scope_predicate: str = ":hasTaxId"
+    #   tenant - scope by checkouts.tenant (default; the real data's boundary).
+    #   biller - legacy: scope by the payee/biller id instead.
+    scope_mode: str = "tenant"
+    # The ontology path from a checkout to the value we match the user against.
+    #   scope_subject   : checkout -> scope entity   (tenant: :belongsToTenant)
+    #   scope_predicate : scope entity -> its id      (tenant: :hasTenantId)
+    scope_subject: str = ":belongsToTenant"
+    scope_predicate: str = ":hasTenantId"
 
     # Database (reuses the bundled MariaDB; app_users is a Python-owned table)
     db_host: str = "db"

@@ -2,3 +2,10 @@
 *.rtf
 .claude/
 source-files/
+
+# Real customer data — contains PII (phone numbers, payer names, addresses).
+# Never push to the remote. The seed SQL is generated locally by the ETL.
+data/
+deploy/ontop/init-db/02_data.sql
+
+.DS_Store
