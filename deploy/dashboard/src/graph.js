@@ -1,60 +1,116 @@
-// Transform SPARQL bindings (from GRAPH_QUERY) into Cytoscape elements and the
-// chart datasets. Everything the UI needs is derived here from one fetch.
+// Transform the gateway's /graph rows into an AGGREGATED, drill-down Cytoscape
+// graph and the chart datasets. One row per line item (or per checkout with none),
+// with fields: checkout, title, tenant, domain, theme, payee, billerType, item,
+// itemName, price, qty, date.
+//
+// Graph hierarchy: Tenant -> Theme -> Payee -> Checkout -> LineItem.
+// We use `pid` (NOT cytoscape's reserved `parent`) for our own drill-down pointer.
 
-import { NODE_TYPES } from './theme.js';
+import { NODE_TYPES, NODE_LEVEL } from './theme.js';
 
 const localName = (iri) => (iri ? iri.split('#').pop() : iri);
+const num = (v, d = 0) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const round2 = (n) => Math.round(n * 100) / 100;
 
-// bindings -> { elements, nodesByType } for Cytoscape, plus the raw item list.
-export function buildGraph(rows) {
-  const nodes = new Map(); // id -> element
-  const edges = new Map(); // id -> element
+// Human labels for the raw domain-theme codes.
+const THEME_LABELS = {
+  CHAMA: 'Chama / Circle',
+  LENDING: 'Lending',
+  FUNDRAISING: 'Fundraising / Harambee',
+  MERCHANT: 'Merchant / Retail',
+  EVENTS: 'Events / Experiences',
+  INSURANCE: 'Insurance',
+  OTHER: 'Other',
+};
+const prettyTheme = (code) => THEME_LABELS[code] || titleCase(code || 'Other');
+// CHAMA_CONTRIBUTION -> "Chama contribution"
+const prettyDomain = (code) =>
+  code ? titleCase(code.replace(/_/g, ' ').toLowerCase()) : '(none)';
+function titleCase(s) {
+  if (!s) return s;
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 
-  const addNode = (id, type, label, extra = {}) => {
-    if (!id || nodes.has(id)) return;
-    nodes.set(id, { data: { id, type, label, ...extra } });
+export function buildAggregateGraph(rows) {
+  const nodes = new Map(); // id -> { data }
+  const edges = new Map();
+  // rolling metrics per node id
+  const checkoutsOf = new Map(); // id -> Set(checkoutId)
+  const valueOf = new Map(); // id -> number
+  const itemsOf = new Map(); // id -> count
+
+  const ensure = (id, type, label, pid, extra = {}) => {
+    if (!nodes.has(id)) {
+      nodes.set(id, {
+        data: { id, type, label, pid: pid ?? null, level: NODE_LEVEL[type], ...extra },
+      });
+      checkoutsOf.set(id, new Set());
+      valueOf.set(id, 0);
+      itemsOf.set(id, 0);
+    }
+    return id;
   };
-  const addEdge = (source, target, rel, weight) => {
-    const id = `${source}__${rel}__${target}`;
-    if (edges.has(id)) return;
-    edges.set(id, { data: { id, source, target, rel, weight } });
+  const edge = (source, target) => {
+    const id = `${source}>${target}`;
+    if (!edges.has(id)) edges.set(id, { data: { id, source, target, rel: 'contains' } });
+  };
+  const bump = (id, checkoutId, value, isItem) => {
+    if (checkoutId) checkoutsOf.get(id).add(checkoutId);
+    valueOf.set(id, valueOf.get(id) + value);
+    if (isItem) itemsOf.set(id, itemsOf.get(id) + 1);
   };
 
   for (const r of rows) {
-    const itemId = localName(r.item);
-    const clusterId = localName(r.cluster);
-    const receiptId = r.receipt ? localName(r.receipt) : null;
-    const partyId = r.party ? localName(r.party) : null;
-    const vehicleId = r.vehicle ? localName(r.vehicle) : null;
-    const price = r.price != null ? parseFloat(r.price) : null;
+    const tenant = r.tenant || '(unknown)';
+    const theme = prettyTheme(r.theme);
+    const payeeId = r.payee || '(no payee)';
+    const billerType = r.billerType || '';
+    const checkoutId = localName(r.checkout);
+    const itemId = r.item ? localName(r.item) : null;
+    const value = num(r.price) * (num(r.qty, 1) || 1);
 
-    addNode(clusterId, 'Cluster', `Cluster ${r.clusterCode}`, {
-      clusterCode: r.clusterCode,
+    const tId = ensure(`t:${tenant}`, 'Tenant', tenant, null, { tenant });
+    const thId = ensure(`th:${tenant}::${theme}`, 'Theme', theme, tId, { theme });
+    const payeeLabel = billerType ? `${payeeId} · ${billerType.toLowerCase()}` : payeeId;
+    const pId = ensure(`p:${tenant}::${theme}::${payeeId}`, 'Payee', payeeLabel, thId, {
+      payeeId,
+      billerType,
     });
-    addNode(itemId, 'LineItem', r.itemName, {
-      price,
-      date: r.date ?? null,
-      clusterCode: r.clusterCode,
-      receipt: receiptId,
-      merchant: r.partyName ?? null,
+    const cId = ensure(`c:${checkoutId}`, 'Checkout', r.title || checkoutId, pId, {
+      title: r.title || null,
+      domain: prettyDomain(r.domain),
+      theme,
+      tenant,
+      payeeId,
     });
-    addEdge(itemId, clusterId, 'assignedToCluster', price ?? 0);
+    edge(tId, thId);
+    edge(thId, pId);
+    edge(pId, cId);
 
-    if (receiptId) {
-      addNode(receiptId, 'Receipt', `Receipt ${receiptId.replace(/^checkout-/, '').slice(0, 8)}`, {
-        merchant: r.partyName ?? null,
+    for (const id of [tId, thId, pId, cId]) bump(id, checkoutId, value, false);
+
+    if (itemId) {
+      const iId = ensure(`i:${itemId}`, 'LineItem', r.itemName || itemId, cId, {
+        price: r.price != null ? num(r.price) : null,
+        qty: r.qty != null ? num(r.qty, 1) : null,
+        date: r.date ?? null,
+        checkout: cId,
       });
-      addEdge(receiptId, itemId, 'hasLineItem', price ?? 0);
-
-      if (partyId) {
-        addNode(partyId, 'Merchant', r.partyName || partyId, { partyName: r.partyName ?? null });
-        addEdge(receiptId, partyId, 'hasBiller', 0);
-      }
-      if (vehicleId) {
-        addNode(vehicleId, 'Vehicle', r.vehicleReg || vehicleId, { reg: r.vehicleReg ?? null });
-        addEdge(receiptId, vehicleId, 'concernsVehicle', 0);
-      }
+      edge(cId, iId);
+      bump(iId, checkoutId, value, false);
+      for (const id of [tId, thId, pId, cId]) itemsOf.set(id, itemsOf.get(id) + 1);
     }
+  }
+
+  // fold metrics onto node data
+  for (const [id, el] of nodes) {
+    el.data.nCheckouts = checkoutsOf.get(id).size;
+    el.data.value = round2(valueOf.get(id));
+    el.data.nItems = itemsOf.get(id);
   }
 
   return {
@@ -72,90 +128,60 @@ function countByType(nodeEls) {
 
 // ── Chart datasets ──────────────────────────────────────────────────────────
 
-// Spend grouped by cluster: total, average, and item count.
-export function spendByCluster(rows) {
-  const byCode = new Map();
+// distinct-checkout count + total value, grouped by a row field.
+function groupBy(rows, key) {
+  const m = new Map();
   for (const r of rows) {
-    const code = r.clusterCode;
-    const price = parseFloat(r.price);
-    if (!byCode.has(code)) byCode.set(code, { prices: [] });
-    byCode.get(code).prices.push(price);
+    const k = r[key] || (key === 'theme' ? 'Other' : '(none)');
+    if (!m.has(k)) m.set(k, { checkouts: new Set(), value: 0 });
+    const g = m.get(k);
+    g.checkouts.add(r.checkout);
+    g.value += num(r.price) * (num(r.qty, 1) || 1);
   }
-  return [...byCode.entries()]
-    .map(([code, { prices }]) => ({
-      cluster: `Cluster ${code}`,
-      total: round2(sum(prices)),
-      avg: round2(sum(prices) / prices.length),
-      count: prices.length,
+  return m;
+}
+
+export function byTheme(rows) {
+  return [...groupBy(rows, 'theme').entries()]
+    .map(([theme, g]) => ({ theme: prettyTheme(theme === '(none)' ? 'OTHER' : theme), checkouts: g.checkouts.size, value: round2(g.value) }))
+    .sort((a, b) => b.checkouts - a.checkouts);
+}
+
+export function byDomain(rows) {
+  return [...groupBy(rows, 'domain').entries()]
+    .map(([domain, g]) => ({ domain: prettyDomain(domain === '(none)' ? null : domain), checkouts: g.checkouts.size }))
+    .sort((a, b) => b.checkouts - a.checkouts);
+}
+
+export function topPayees(rows, limit = 12) {
+  const m = new Map();
+  for (const r of rows) {
+    const k = r.payee || '(no payee)';
+    if (!m.has(k)) m.set(k, { checkouts: new Set(), value: 0, billerType: r.billerType || '' });
+    const g = m.get(k);
+    g.checkouts.add(r.checkout);
+    g.value += num(r.price) * (num(r.qty, 1) || 1);
+  }
+  return [...m.entries()]
+    .map(([payee, g]) => ({
+      payee: g.billerType ? `${payee} (${g.billerType.toLowerCase()})` : payee,
+      checkouts: g.checkouts.size,
+      value: round2(g.value),
     }))
-    .sort((a, b) => b.total - a.total);
+    .sort((a, b) => b.checkouts - a.checkouts)
+    .slice(0, limit);
 }
 
-// Price band per item: the min/avg/max of its cluster, with the item's own price.
-// Rendered as a range (min→max) with the item price marked.
-export function priceBands(rows) {
-  const clusterPrices = new Map();
-  for (const r of rows) {
-    const code = r.clusterCode;
-    if (!clusterPrices.has(code)) clusterPrices.set(code, []);
-    clusterPrices.get(code).push(parseFloat(r.price));
-  }
-  const stats = new Map();
-  for (const [code, prices] of clusterPrices) {
-    stats.set(code, {
-      min: Math.min(...prices),
-      max: Math.max(...prices),
-      avg: sum(prices) / prices.length,
-    });
-  }
-  return rows.map((r) => {
-    const s = stats.get(r.clusterCode);
-    const price = parseFloat(r.price);
-    return {
-      item: r.itemName,
-      cluster: `Cluster ${r.clusterCode}`,
-      min: round2(s.min),
-      max: round2(s.max),
-      avg: round2(s.avg),
-      price: round2(price),
-      // Recharts stacked-range trick: offset (invisible) + span (visible band).
-      offset: round2(s.min),
-      span: round2(s.max - s.min),
-    };
-  });
-}
-
-// Avg unit price per merchant (Phase 2). Items without a merchant are skipped.
-export function spendByMerchant(rows) {
-  const byMerchant = new Map();
-  for (const r of rows) {
-    const m = r.partyName;
-    if (!m) continue;
-    if (!byMerchant.has(m)) byMerchant.set(m, []);
-    byMerchant.get(m).push(parseFloat(r.price));
-  }
-  return [...byMerchant.entries()]
-    .map(([merchant, prices]) => ({
-      merchant,
-      avg: round2(sum(prices) / prices.length),
-      total: round2(sum(prices)),
-      count: prices.length,
-    }))
-    .sort((a, b) => b.avg - a.avg);
-}
-
-// Spend trend: total unit price per day (from :hasCheckoutDate).
-export function spendTrend(rows) {
-  const byDay = new Map();
+// activity over time: distinct checkouts per month (from line-item date).
+export function activityByMonth(rows) {
+  const m = new Map();
   for (const r of rows) {
     if (!r.date) continue;
-    const day = r.date.slice(0, 10); // YYYY-MM-DD
-    byDay.set(day, (byDay.get(day) ?? 0) + parseFloat(r.price));
+    const month = r.date.slice(0, 7); // YYYY-MM
+    if (!m.has(month)) m.set(month, new Set());
+    m.get(month).add(r.checkout);
   }
-  return [...byDay.entries()]
-    .map(([date, total]) => ({ date, total: round2(total) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  return [...m.entries()]
+    .map(([month, s]) => ({ month, checkouts: s.size }))
+    .sort((a, b) => a.month.localeCompare(b.month));
 }
-
-const sum = (a) => a.reduce((x, y) => x + y, 0);
-const round2 = (n) => Math.round(n * 100) / 100;

@@ -50,6 +50,12 @@ map:CheckoutMap a rr:TriplesMap ;
         rr:objectMap [ rr:template "http://example.org/ontology/malipo-insights#domain-{transaction_domain}" ] ] ;
     rr:predicateObjectMap [ rr:predicate :hasDomainTheme ;
         rr:objectMap [ rr:template "http://example.org/ontology/malipo-insights#theme-{domain_theme}" ] ] ;
+    # raw code strings for display (Ontop serves DB triples, not the ontology's
+    # skos:prefLabel assertions, so surface the labels straight from the columns)
+    rr:predicateObjectMap [ rr:predicate :hasTransactionDomainCode ;
+        rr:objectMap [ rr:column "transaction_domain" ; rr:datatype xsd:string ] ] ;
+    rr:predicateObjectMap [ rr:predicate :hasDomainThemeCode ;
+        rr:objectMap [ rr:column "domain_theme" ; rr:datatype xsd:string ] ] ;
     # line items (FK checkout_items.checkout_id -> checkouts.checkout_id)
     rr:predicateObjectMap [ rr:predicate :hasLineItem ;
         rr:objectMap [

@@ -933,3 +933,10 @@ proc:contactPhone owl:equivalentProperty schema:telephone .
 
 ## ---- role alignment: the biller IS the payee ----
 :hasBiller rdfs:subPropertyOf :hasPayee .
+
+## Raw display codes (surfaced straight from checkouts columns; the SKOS concept
+## IRIs above remain the semantic representation).
+:hasTransactionDomainCode a owl:DatatypeProperty ; rdfs:label "transaction domain code" ;
+    rdfs:domain :Checkout ; rdfs:range xsd:string ; rdfs:comment "checkouts.transaction_domain, e.g. CHAMA_CONTRIBUTION." .
+:hasDomainThemeCode a owl:DatatypeProperty ; rdfs:label "domain theme code" ;
+    rdfs:domain :Checkout ; rdfs:range xsd:string ; rdfs:comment "checkouts.domain_theme, e.g. CHAMA." .

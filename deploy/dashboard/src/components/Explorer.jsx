@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import cytoscape from 'cytoscape';
 import fcose from 'cytoscape-fcose';
 import { NODE_TYPES, INK } from '../theme.js';
@@ -14,24 +14,55 @@ const LAYOUT = {
   name: 'fcose',
   quality: 'proof',
   animate: true,
-  animationDuration: 600,
+  animationDuration: 500,
   nodeRepulsion: 9000,
-  idealEdgeLength: 110,
-  nodeSeparation: 90,
+  idealEdgeLength: 90,
+  nodeSeparation: 80,
   padding: 40,
 };
 
-export default function Explorer({ elements, weightMin, search, selectedId, onSelect, resetKey }) {
+// A node is visible iff every ancestor (walking up `pid`) is expanded.
+// Tenants (level 0) are always visible.
+function computeVisible(index, expandedSet) {
+  const vis = new Set();
+  for (const [id, n] of index) {
+    if (n.level === 0) {
+      vis.add(id);
+      continue;
+    }
+    let ok = true;
+    let a = n.pid;
+    while (a) {
+      if (!expandedSet.has(a)) {
+        ok = false;
+        break;
+      }
+      a = index.get(a)?.pid ?? null;
+    }
+    if (ok) vis.add(id);
+  }
+  return vis;
+}
+
+export default function Explorer({ elements, expanded, onToggle, search, selectedId, onSelect, resetKey }) {
   const containerRef = useRef(null);
   const cyRef = useRef(null);
 
-  // Init once when elements are first available.
+  // id -> { pid, level } for ancestor walks (stable per elements).
+  const index = useMemo(() => {
+    const m = new Map();
+    for (const e of elements) {
+      if (e.data.source == null) m.set(e.data.id, { pid: e.data.pid ?? null, level: e.data.level });
+    }
+    return m;
+  }, [elements]);
+
   useEffect(() => {
-    if (cyRef.current || !containerRef.current) return;
+    if (!containerRef.current) return;
     const cy = cytoscape({
       container: containerRef.current,
       elements,
-      minZoom: 0.2,
+      minZoom: 0.15,
       maxZoom: 2.5,
       style: [
         {
@@ -41,66 +72,46 @@ export default function Explorer({ elements, weightMin, search, selectedId, onSe
             'text-valign': 'bottom',
             'text-halign': 'center',
             'text-margin-y': 4,
-            'font-size': 10,
+            'font-size': 9,
             'font-weight': 600,
             color: INK.textPrimary,
             'text-wrap': 'wrap',
-            'text-max-width': 90,
+            'text-max-width': 100,
             'border-width': 2,
             'border-color': '#ffffff',
           },
         },
         ...typeStyles,
+        // expandable nodes with collapsed children get a cue ring
+        { selector: 'node.expandable', style: { 'border-color': INK.baseline, 'border-width': 3 } },
         {
           selector: 'edge',
           style: {
-            width: 1.5,
+            width: 1.4,
             'line-color': INK.edge,
             'curve-style': 'bezier',
             'target-arrow-shape': 'triangle',
             'target-arrow-color': INK.edge,
-            'arrow-scale': 0.8,
+            'arrow-scale': 0.7,
           },
-        },
-        {
-          // price-bearing edges carry the weight as width + label
-          selector: 'edge[rel="hasLineItem"], edge[rel="assignedToCluster"]',
-          style: {
-            width: 'mapData(weight, 0, 600, 1.5, 7)',
-            label: 'data(weight)',
-            'font-size': 8,
-            color: INK.textSecondary,
-            'text-background-color': '#ffffff',
-            'text-background-opacity': 0.85,
-            'text-background-padding': 1,
-          },
-        },
-        {
-          // structural edges (merchant / vehicle) — dashed, recessive, no label
-          selector: 'edge[rel="hasBiller"], edge[rel="concernsVehicle"]',
-          style: { 'line-style': 'dashed', 'line-color': '#c4ccd6', 'target-arrow-color': '#c4ccd6' },
         },
         { selector: '.hidden', style: { display: 'none' } },
         { selector: '.dim', style: { opacity: 0.18 } },
-        {
-          selector: 'node.sel',
-          style: { 'border-width': 4, 'border-color': INK.edgeHi },
-        },
-        {
-          selector: 'edge.hl',
-          style: { 'line-color': INK.edgeHi, 'target-arrow-color': INK.edgeHi, width: 4 },
-        },
-        {
-          selector: 'node.match',
-          style: { 'border-width': 4, 'border-color': '#f2a600' },
-        },
+        { selector: 'node.sel', style: { 'border-width': 4, 'border-color': INK.edgeHi } },
+        { selector: 'edge.hl', style: { 'line-color': INK.edgeHi, 'target-arrow-color': INK.edgeHi, width: 3 } },
+        { selector: 'node.match', style: { 'border-width': 4, 'border-color': '#f2a600' } },
       ],
-      layout: LAYOUT,
+      layout: { name: 'preset' }, // real layout runs in the visibility effect
     });
 
-    cy.on('tap', 'node', (evt) => onSelect(evt.target.id()));
+    cy.on('tap', 'node', (evt) => {
+      const n = evt.target;
+      onSelect(n.id());
+      // expand/collapse non-leaf nodes
+      if (n.data('level') < 4) onToggle(n.id());
+    });
     cy.on('tap', (evt) => {
-      if (evt.target === cy) onSelect(null); // tap background clears
+      if (evt.target === cy) onSelect(null);
     });
 
     cyRef.current = cy;
@@ -111,58 +122,34 @@ export default function Explorer({ elements, weightMin, search, selectedId, onSe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [elements]);
 
-  // Re-run layout on Expand All / Reset.
-  useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy || resetKey === 0) return;
-    cy.layout(LAYOUT).run();
-  }, [resetKey]);
-
-  // Apply weight filter + search highlight + selection whenever they change.
+  // Visibility + highlight; relayout the visible subgraph when it changes.
+  const expandedKey = useMemo(() => [...expanded].sort().join('|'), [expanded]);
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
+    const expandedSet = new Set(expanded);
+    const vis = computeVisible(index, expandedSet);
 
     cy.batch(() => {
-      cy.elements().removeClass('hidden dim sel hl match');
+      cy.elements().removeClass('hidden dim sel hl match expandable');
+      cy.nodes().forEach((n) => {
+        if (!vis.has(n.id())) n.addClass('hidden');
+        // mark nodes that have children but aren't expanded
+        else if (n.data('level') < 4 && !expandedSet.has(n.id())) {
+          const hasKids = cy.edges(`[source="${n.id()}"]`).nonempty();
+          if (hasKids) n.addClass('expandable');
+        }
+      });
+      cy.edges().forEach((e) => {
+        if (!vis.has(e.source().id()) || !vis.has(e.target().id())) e.addClass('hidden');
+      });
 
-      // weight (price) threshold — hide line items below it, then any receipt /
-      // merchant / vehicle left with nothing visible, then dangling edges.
-      const hidden = cy.collection();
-      cy.nodes('[type="LineItem"]').forEach((n) => {
-        if ((n.data('price') ?? 0) < weightMin) hidden.merge(n);
-      });
-      // receipts left with no visible line item
-      cy.nodes('[type="Receipt"]').forEach((r) => {
-        const visibleItems = r
-          .connectedEdges()
-          .connectedNodes('[type="LineItem"]')
-          .filter((n) => !hidden.contains(n));
-        if (visibleItems.length === 0) hidden.merge(r);
-      });
-      // merchants / vehicles left with no visible receipt
-      cy.nodes('[type="Merchant"], [type="Vehicle"]').forEach((p) => {
-        const visibleReceipts = p
-          .connectedEdges()
-          .connectedNodes('[type="Receipt"]')
-          .filter((n) => !hidden.contains(n));
-        if (visibleReceipts.length === 0) hidden.merge(p);
-      });
-      // any edge touching a hidden node
-      hidden.connectedEdges().forEach((e) => hidden.merge(e));
-      hidden.addClass('hidden');
-
-      // search — mark matches, dim the rest
       const q = search.trim().toLowerCase();
       if (q) {
-        const matches = cy
-          .nodes()
-          .filter((n) => (n.data('label') || '').toLowerCase().includes(q));
-        cy.nodes().not(matches).addClass('dim');
+        const matches = cy.nodes(':visible').filter((n) => (n.data('label') || '').toLowerCase().includes(q));
+        cy.nodes(':visible').not(matches).addClass('dim');
         matches.addClass('match');
       }
-
-      // selection — highlight node + its neighbourhood
       if (selectedId) {
         const sel = cy.getElementById(selectedId);
         if (sel.nonempty()) {
@@ -171,7 +158,39 @@ export default function Explorer({ elements, weightMin, search, selectedId, onSe
         }
       }
     });
-  }, [weightMin, search, selectedId]);
+
+    const visibleEls = cy.elements(':visible');
+    if (visibleEls.nonempty()) visibleEls.layout(LAYOUT).run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expandedKey, index]);
+
+  // search + selection only (no relayout)
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.batch(() => {
+      cy.elements().removeClass('dim sel hl match');
+      const q = search.trim().toLowerCase();
+      if (q) {
+        const matches = cy.nodes(':visible').filter((n) => (n.data('label') || '').toLowerCase().includes(q));
+        cy.nodes(':visible').not(matches).addClass('dim');
+        matches.addClass('match');
+      }
+      if (selectedId) {
+        const sel = cy.getElementById(selectedId);
+        if (sel.nonempty()) {
+          sel.addClass('sel');
+          sel.connectedEdges().addClass('hl');
+        }
+      }
+    });
+  }, [search, selectedId]);
+
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || resetKey === 0) return;
+    cy.elements(':visible').layout(LAYOUT).run();
+  }, [resetKey]);
 
   return <div id="cy" ref={containerRef} />;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchGraph, getEndpoint, AuthError } from './sparql.js';
 import { me, logout as doLogout } from './auth.js';
-import { buildGraph, spendByCluster, priceBands, spendTrend, spendByMerchant } from './graph.js';
+import { buildAggregateGraph, byTheme, topPayees, byDomain, activityByMonth } from './graph.js';
 import Login from './components/Login.jsx';
 import Toolbar from './components/Toolbar.jsx';
 import Explorer from './components/Explorer.jsx';
@@ -46,16 +46,22 @@ export default function App() {
   );
 }
 
+// nodes shown by default: tenants + business lines (down to payees). Deeper levels
+// (checkouts, line items) are revealed by clicking.
+const defaultExpanded = (elements) =>
+  new Set(
+    elements.filter((e) => e.data.source == null && e.data.level <= 1).map((e) => e.data.id),
+  );
+
 function Dashboard({ user, onLogout }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const [weightMin, setWeightMin] = useState(0);
   const [search, setSearch] = useState('');
-  const [merchant, setMerchant] = useState(''); // '' = all merchants
+  const [expanded, setExpanded] = useState(() => new Set());
   const [selectedId, setSelectedId] = useState(null);
-  const [resetKey, setResetKey] = useState(0); // bump to re-run layout
+  const [resetKey, setResetKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -72,55 +78,56 @@ function Dashboard({ user, onLogout }) {
     };
   }, [onLogout]);
 
-  // Within the server-scoped data, the merchant dropdown is a view convenience
-  // (admins see several merchants; a scoped user sees only their own).
-  const merchants = useMemo(
-    () => [...new Set(rows.map((r) => r.partyName).filter(Boolean))].sort(),
-    [rows],
-  );
-  const scopedRows = useMemo(
-    () => (merchant ? rows.filter((r) => r.partyName === merchant) : rows),
-    [rows, merchant],
-  );
+  const { elements, counts } = useMemo(() => buildAggregateGraph(rows), [rows]);
 
-  const { elements, counts } = useMemo(() => buildGraph(scopedRows), [scopedRows]);
-  const maxPrice = useMemo(
-    () => scopedRows.reduce((m, r) => Math.max(m, parseFloat(r.price) || 0), 0),
-    [scopedRows],
-  );
+  // initialise / re-initialise the expanded set whenever the graph changes.
+  useEffect(() => {
+    setExpanded(defaultExpanded(elements));
+  }, [elements]);
 
   const charts = useMemo(
     () => ({
-      spend: spendByCluster(scopedRows),
-      bands: priceBands(scopedRows),
-      trend: spendTrend(scopedRows),
-      merchants: spendByMerchant(scopedRows),
+      themes: byTheme(rows),
+      payees: topPayees(rows),
+      domains: byDomain(rows),
+      activity: activityByMonth(rows),
     }),
-    [scopedRows],
+    [rows],
   );
 
+  const toggle = (id) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  const expandAll = () =>
+    setExpanded(
+      new Set(elements.filter((e) => e.data.source == null && e.data.level < 4).map((e) => e.data.id)),
+    );
+  const collapseAll = () => setExpanded(new Set()); // only tenants remain visible
+
   const selectedNode = elements.find((e) => e.data.id === selectedId)?.data ?? null;
+
+  const tenantCount = counts.Tenant ?? 0;
 
   return (
     <div className="app">
       <Toolbar
-        weightMin={weightMin}
-        maxWeight={Math.ceil(maxPrice)}
-        onWeight={setWeightMin}
         search={search}
         onSearch={setSearch}
-        merchants={merchants}
-        merchant={merchant}
-        onMerchant={(m) => {
-          setMerchant(m);
+        onExpandAll={() => {
+          expandAll();
+          setResetKey((k) => k + 1);
+        }}
+        onCollapseAll={() => {
+          collapseAll();
           setSelectedId(null);
           setResetKey((k) => k + 1);
         }}
-        onExpandAll={() => setResetKey((k) => k + 1)}
         onReset={() => {
-          setWeightMin(0);
           setSearch('');
-          setMerchant('');
+          setExpanded(defaultExpanded(elements));
           setSelectedId(null);
           setResetKey((k) => k + 1);
         }}
@@ -133,7 +140,8 @@ function Dashboard({ user, onLogout }) {
           {!loading && !error && (
             <Explorer
               elements={elements}
-              weightMin={weightMin}
+              expanded={expanded}
+              onToggle={toggle}
               search={search}
               selectedId={selectedId}
               onSelect={setSelectedId}
@@ -151,7 +159,7 @@ function Dashboard({ user, onLogout }) {
         {loading && `Querying ${getEndpoint()} …`}
         {error && `Could not reach the gateway (${getEndpoint()}): ${error}`}
         {!loading && !error &&
-          `${counts.Receipt} receipts · ${counts.LineItem} line items · ${counts.Cluster} clusters · ${counts.Merchant} merchants · ${counts.Vehicle} vehicles — from ${getEndpoint()}`}
+          `${tenantCount} tenants · ${counts.Payee} payees · ${counts.Checkout} checkouts · ${counts.LineItem} line items — tap a node to drill in`}
       </div>
     </div>
   );

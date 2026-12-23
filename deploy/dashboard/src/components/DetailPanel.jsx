@@ -1,6 +1,6 @@
 import { NODE_TYPES } from '../theme.js';
 
-const money = (n) => (n == null ? '—' : `KES ${Number(n).toFixed(2)}`);
+const money = (n) => (n == null ? '—' : `KES ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
 export default function DetailPanel({ node, elements, onSelect }) {
   if (!node) {
@@ -8,7 +8,7 @@ export default function DetailPanel({ node, elements, onSelect }) {
       <aside className="detail">
         <div className="kicker">Detail</div>
         <h2>Nothing selected</h2>
-        <p className="empty">Click a node in the graph to inspect it.</p>
+        <p className="empty">Click a node to inspect it. Clicking a Tenant / business line / payee / checkout also expands it.</p>
       </aside>
     );
   }
@@ -19,69 +19,52 @@ export default function DetailPanel({ node, elements, onSelect }) {
   const typeColor = NODE_TYPES[node.type]?.light ?? '#666';
   const typeLabel = NODE_TYPES[node.type]?.label ?? node.type;
 
+  const children = edges.filter((e) => e.source === node.id).map((e) => nodeById[e.target]).filter(Boolean);
+
   let stats = [];
   let listTitle = '';
   let list = [];
 
-  if (node.type === 'Cluster') {
-    const members = nodes.filter((n) => n.type === 'LineItem' && n.clusterCode === node.clusterCode);
-    const prices = members.map((m) => m.price).filter((p) => p != null);
-    const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null;
+  if (node.type === 'Tenant' || node.type === 'Theme' || node.type === 'Payee') {
     stats = [
-      { num: members.length, lbl: 'items' },
-      { num: prices.length ? money(Math.min(...prices)).replace('KES ', '') : '—', lbl: 'min' },
-      { num: avg != null ? avg.toFixed(2) : '—', lbl: 'avg' },
-      { num: prices.length ? Math.max(...prices).toFixed(2) : '—', lbl: 'max' },
+      { num: node.nCheckouts ?? '—', lbl: 'checkouts' },
+      { num: node.nItems ?? '—', lbl: 'line items' },
+      { num: money(node.value).replace('KES ', ''), lbl: 'value (KES)' },
     ];
-    listTitle = 'Member line items';
-    list = members
+    if (node.type === 'Payee' && node.billerType) {
+      stats.unshift({ num: node.billerType.toLowerCase(), lbl: 'payee type' });
+    }
+    listTitle =
+      node.type === 'Tenant' ? 'Business lines' : node.type === 'Theme' ? 'Payees' : 'Checkouts';
+    list = children
+      .sort((a, b) => (b.nCheckouts ?? b.value ?? 0) - (a.nCheckouts ?? a.value ?? 0))
+      .slice(0, 40)
+      .map((c) => ({
+        id: c.id,
+        label: c.label,
+        price: c.type === 'Checkout' ? c.value : null,
+        meta: c.type !== 'Checkout' ? `${c.nCheckouts} checkouts` : null,
+      }));
+  } else if (node.type === 'Checkout') {
+    stats = [
+      { num: node.nItems ?? '—', lbl: 'line items' },
+      { num: money(node.value).replace('KES ', ''), lbl: 'value (KES)' },
+    ];
+    listTitle = node.domain ? `Line items · ${node.domain}` : 'Line items';
+    list = children
       .sort((a, b) => (b.price ?? 0) - (a.price ?? 0))
       .map((m) => ({ id: m.id, label: m.label, price: m.price }));
   } else if (node.type === 'LineItem') {
-    const cluster = nodes.find((n) => n.type === 'Cluster' && n.clusterCode === node.clusterCode);
-    const receipt = node.receipt ? nodeById[node.receipt] : null;
+    const checkout = node.checkout ? nodeById[node.checkout] : null;
     stats = [
       { num: node.price != null ? node.price.toFixed(2) : '—', lbl: 'unit price (KES)' },
-      { num: node.clusterCode ?? '—', lbl: 'cluster' },
+      { num: node.qty ?? '—', lbl: 'qty' },
     ];
     listTitle = 'Links';
     list = [
-      cluster && { id: cluster.id, label: `in ${cluster.label}`, price: null },
-      receipt && { id: receipt.id, label: `on ${receipt.label}`, price: null },
-      node.date && { id: null, label: `checkout ${node.date.slice(0, 10)}`, price: null },
+      checkout && { id: checkout.id, label: `on ${checkout.label}`, price: null },
+      node.date && { id: null, label: `date ${node.date.slice(0, 10)}`, price: null },
     ].filter(Boolean);
-  } else if (node.type === 'Receipt') {
-    const itemIds = edges
-      .filter((e) => e.source === node.id && e.rel === 'hasLineItem')
-      .map((e) => e.target);
-    const items = itemIds.map((id) => nodeById[id]).filter(Boolean);
-    const total = items.reduce((a, m) => a + (m.price ?? 0), 0);
-    stats = [
-      { num: items.length, lbl: 'line items' },
-      { num: total.toFixed(2), lbl: 'total (KES)' },
-    ];
-    listTitle = 'Line items';
-    list = items
-      .sort((a, b) => (b.price ?? 0) - (a.price ?? 0))
-      .map((m) => ({ id: m.id, label: m.label, price: m.price }));
-  } else if (node.type === 'Merchant' || node.type === 'Vehicle') {
-    const rel = node.type === 'Merchant' ? 'hasBiller' : 'concernsVehicle';
-    const receiptIds = edges.filter((e) => e.target === node.id && e.rel === rel).map((e) => e.source);
-    const receipts = receiptIds.map((id) => nodeById[id]).filter(Boolean);
-    const itemIds = edges
-      .filter((e) => e.rel === 'hasLineItem' && receiptIds.includes(e.source))
-      .map((e) => e.target);
-    const items = itemIds.map((id) => nodeById[id]).filter(Boolean);
-    const total = items.reduce((a, m) => a + (m.price ?? 0), 0);
-    stats = [
-      { num: receipts.length, lbl: 'receipts' },
-      { num: items.length, lbl: 'line items' },
-      { num: total.toFixed(2), lbl: 'spend (KES)' },
-    ];
-    listTitle = 'Line items';
-    list = items
-      .sort((a, b) => (b.price ?? 0) - (a.price ?? 0))
-      .map((m) => ({ id: m.id, label: m.label, price: m.price }));
   }
 
   return (
@@ -114,6 +97,7 @@ export default function DetailPanel({ node, elements, onSelect }) {
             >
               <span>{row.label}</span>
               {row.price != null && <span className="price">{money(row.price)}</span>}
+              {row.meta && <span className="price">{row.meta}</span>}
             </li>
           ))}
         </ul>
