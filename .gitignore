@@ -9,3 +9,6 @@ data/
 deploy/ontop/init-db/02_data.sql
 
 .DS_Store
+
+# Malipo auth credentials — never commit
+malipo_auth/secrets.json
